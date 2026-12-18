@@ -13,6 +13,21 @@ A browser extension that downloads every file from a police records portal into 
 - **Capture mode:** while it's on, *anything* you download from any site goes into the case folder. Use it with a portal's own "Download all" button.
 - **Dashboard:** live progress, speed, failures, "Retry failed", and a CSV report of every file.
 
+## Built-in protections
+
+| Problem | What the extension does |
+|---|---|
+| Portal only loads files as you scroll | The scan scrolls through the page and collects files as they appear |
+| Download gets stuck with no progress | After 2 minutes it reconnects, and if still stuck, restarts the file |
+| Internet drops or server error | Resumes where it stopped, or retries up to 5 times with growing waits |
+| Link expired or you were signed out | Spots the login page or "access denied", deletes the bad file, and tells you to sign in and scan again. Only the missing files get added |
+| Computer goes to sleep | Keeps the computer awake while downloads run |
+| Disk full | Pauses everything with a clear message instead of failing every file |
+| Very long file names (Windows 260 character limit) | Shortens names but keeps the extension (.mp4) |
+| Same file twice | Skips files already queued, already on disk, or with the same name under a new link |
+| Browser closed mid-download | Picks up again next time the browser opens |
+| Chrome's download pop-up appearing for every file | Hidden while a batch runs (can be turned off in the dashboard) |
+
 ## Portal support
 
 | Portal | How it works |
@@ -60,6 +75,21 @@ If the scan finds nothing:
 - Press **Click all "Download" buttons**, or
 - Tick **Capture mode**, then use the portal's own "Download all" button. Turn Capture mode off when you're done, or your other downloads will also go into that case folder.
 
+## Limits to know about
+
+These come from the browser, the portals or your computer, not from the extension:
+
+- **The browser must stay open** and the computer on. On a laptop, closing the lid still puts it to sleep, so keep it open and plugged in.
+- **Chrome uses at most 6 connections per website.** Going above 6 files at once on one portal gives little extra speed.
+- **Portals that need you to click "I am not a robot"** (captcha) for each file cannot be automated.
+- **Pop-up blocker:** "Click all Download buttons" can miss files on portals that open a new window per file. Allow pop-ups for that portal (icon at the right of the address bar) and run it again.
+- **Some links only work inside the page** (temporary "blob" links). Use Capture mode and click them, or use the portal's own "Download all".
+- **Google Drive** can block a file for 24 hours if it was downloaded too many times ("download quota exceeded"). The extension shows this as "Got a web page instead of the file".
+- **Dropbox folder ZIPs** are limited to under 250 GB and 10,000 files.
+- **Developer mode:** Chrome may sometimes show a "developer mode extensions" warning. Click to keep it. Work computers managed by an IT department may block unpacked extensions. Publishing the extension privately on the Chrome Web Store removes both issues.
+- **Safari and Firefox** are not supported. Use Chrome, Edge or Brave.
+- **Portal changes:** if a portal changes its page layout, scanning may miss files until the extension is updated.
+
 ## About speed
 
 - Speed is limited by your internet connection and by the police server. Downloading several files at once helps most when the portal is slow per file.
@@ -81,11 +111,12 @@ tests/
   e2e.js                  Loads the extension in Chromium and checks every file lands in the case folder
 ```
 
-Run the test:
+Run the tests (needs Node.js and Playwright):
 
 ```
 cd tests && python3 fake_portal_server.py &
-node tests/e2e.js
+node tests/e2e.js           # scan, parallel download, retries, case folder, click-all
+node tests/reliability.js   # scroll-loaded lists, expired links, stuck downloads, duplicates, long names
 ```
 
 ## Roadmap

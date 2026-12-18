@@ -17,6 +17,8 @@ async function refresh() {
     $('concurrency').value = state.settings.concurrency;
     $('retries').value = state.settings.retries;
     $('rootFolder').value = state.settings.rootFolder;
+    $('keepAwake').checked = state.settings.keepAwake;
+    $('hideBubble').checked = state.settings.hideBubble;
     settingsLoaded = true;
   }
   $('pauseResume').textContent = state.settings.paused ? 'Resume all' : 'Pause all';
@@ -42,7 +44,8 @@ async function refresh() {
   if (state.settings.paused) {
     const b = document.createElement('div');
     b.className = 'banner paused';
-    b.textContent = 'Paused. Press "Resume all" to continue.';
+    b.textContent = state.settings.pauseReason || 'Paused. Press "Resume all" to continue.';
+    if (state.settings.pauseReason) b.style.borderColor = 'var(--bad)';
     banners.appendChild(b);
   }
 
@@ -193,7 +196,8 @@ function exportCsv(folder, jobs) {
 
 $('saveSettings').onclick = async () => {
   await send({ type: 'setSettings', settings: {
-    concurrency: $('concurrency').value, retries: $('retries').value, rootFolder: $('rootFolder').value
+    concurrency: $('concurrency').value, retries: $('retries').value, rootFolder: $('rootFolder').value,
+    keepAwake: $('keepAwake').checked, hideBubble: $('hideBubble').checked
   } });
   settingsLoaded = false;
   refresh();

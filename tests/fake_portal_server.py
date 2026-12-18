@@ -1,4 +1,4 @@
-import http.server, os, sys, threading
+import http.server, os, sys, threading, time
 hits = {}
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self,*a): pass
@@ -15,6 +15,32 @@ class H(http.server.BaseHTTPRequestHandler):
             <button onclick="window.open('/btn/clip_2.mp4')">Download</button>
             <button>Download all</button></body></html>'''.encode()
             self.send_response(200); self.send_header('Content-Type','text/html'); self.end_headers(); self.wfile.write(body); return
+        if p == '/lazy':
+            # A list that only keeps the visible rows on the page (like Google Drive or Axon).
+            body = '''<html><head><title>Lazy portal</title></head><body>
+            <div id="box" style="height:300px;overflow:auto;border:1px solid #ccc"><div id="inner" style="position:relative"></div></div>
+            <script>
+            const N=150, H=30, box=document.getElementById('box'), inner=document.getElementById('inner');
+            inner.style.height=(N*H)+'px';
+            function draw(){ const first=Math.floor(box.scrollTop/H), last=Math.min(N,first+12); inner.innerHTML='';
+              for(let i=first;i<last;i++){ const a=document.createElement('a'); a.href='/files/Lazy_'+String(i).padStart(3,'0')+'.mp4';
+                a.textContent='Lazy '+i; a.style.cssText='position:absolute;top:'+(i*H)+'px;display:block;height:'+H+'px'; inner.appendChild(a);} }
+            box.addEventListener('scroll', draw); draw();
+            </script></body></html>'''.encode()
+            self.send_response(200); self.send_header('Content-Type','text/html'); self.end_headers(); self.wfile.write(body); return
+        if p.startswith('/expired/'):
+            # Session ended: the server answers with a login page instead of the file.
+            body = b'<html><body>Your session has expired. Please sign in.</body></html>'
+            self.send_response(200); self.send_header('Content-Type','text/html'); self.send_header('Content-Disposition','attachment'); self.end_headers(); self.wfile.write(body); return
+        if p.startswith('/forbidden/'):
+            self.send_response(403); self.end_headers(); return
+        if p.startswith('/stall/'):
+            hits[p] = hits.get(p,0)+1
+            if hits[p] == 1:
+                # Sends part of the file, then hangs forever.
+                self.send_response(200); self.send_header('Content-Type','application/octet-stream'); self.send_header('Content-Disposition','attachment'); self.send_header('Content-Length','3000000'); self.end_headers()
+                self.wfile.write(os.urandom(100_000)); self.wfile.flush()
+                time.sleep(120); return
         if p.startswith('/flaky/'):
             hits[p] = hits.get(p,0)+1
             if hits[p] <= 2:
@@ -22,7 +48,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == '/getfile':
             data = os.urandom(200_000)
             self.send_response(200); self.send_header('Content-Type','audio/mpeg'); self.send_header('Content-Disposition','attachment; filename="911_Call.mp3"'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data); return
-        if p.startswith(('/files/','/flaky/','/btn/')):
+        if p.startswith(('/files/','/flaky/','/btn/','/fresh/','/stall/')):
             data = os.urandom(3_000_000)
             self.send_response(200); self.send_header('Content-Type','application/octet-stream'); self.send_header('Content-Disposition','attachment'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data); return
         self.send_response(404); self.end_headers()

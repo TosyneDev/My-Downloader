@@ -58,6 +58,7 @@ body.dash { padding: 20px 28px; max-width: 1100px; margin: 0 auto; }
   border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin: 14px 0; }
 .toolbar label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
 .toolbar input[type=number] { width: 80px; }
+.toolbar label.check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
 .toolbar input[type=text] { width: 200px; }
 .banner { padding: 8px 12px; border-radius: 6px; margin: 10px 0; }
 .banner.capture { background: #13261a; border: 1px solid var(--ok); }

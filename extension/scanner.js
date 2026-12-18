@@ -199,3 +199,29 @@ async function clickDownloadButtons(mode, delayMs) {
   }
   return { clicked };
 }
+
+// Scrolls every scrollable area of the page down by about one screen.
+// Portals that load files as you scroll (or only keep visible rows on the page)
+// are scanned between steps, so nothing is missed.
+// reset=true scrolls everything back to the top first.
+async function scrollStep(reset) {
+  const areas = [document.scrollingElement || document.documentElement].concat(
+    Array.from(document.querySelectorAll('body *')).filter(el =>
+      el.scrollHeight > el.clientHeight + 40 && el.clientHeight > 100 &&
+      /(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY))
+  );
+  let moved = false;
+  for (const el of areas) {
+    if (reset) { el.scrollTop = 0; continue; }
+    const before = el.scrollTop;
+    el.scrollTop = before + Math.max(150, el.clientHeight * 0.6);
+    if (el.scrollTop > before + 1) {
+      moved = true;
+      // Tell the page right away, so lists that redraw on scroll update before we scan.
+      const target = (el === document.scrollingElement || el === document.documentElement) ? window : el;
+      target.dispatchEvent(new Event('scroll'));
+    }
+  }
+  await new Promise(r => setTimeout(r, reset ? 400 : 700));
+  return moved;
+}

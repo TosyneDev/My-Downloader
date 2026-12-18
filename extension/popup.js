@@ -60,28 +60,53 @@ $('capture').addEventListener('change', async () => {
   setStatus(cap.active ? 'Capture mode is ON. Downloads go to Downloads/' + cap.folder : 'Capture mode is off.');
 });
 
+async function scanFrames(tabId) {
+  // Some frames (browser pages, PDF viewers) cannot be scanned: skip those, keep the rest.
+  const results = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: scanPage });
+  return results.map(r => r.result).filter(Boolean);
+}
+
 $('scan').addEventListener('click', async () => {
-  setStatus('Scanning...');
   const tabId = await getTabId();
-  let results;
-  try {
-    results = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: scanPage });
-  } catch (e) {
-    setStatus('Cannot scan this page: ' + e.message, true);
-    return;
-  }
   const byUrl = new Map();
   const notes = new Set();
   let portal = 'Generic page';
   let buttons = 0;
-  for (const r of results) {
-    const res = r.result;
-    if (!res) continue;
-    if (res.isTop || portal === 'Generic page') portal = res.portal !== 'Generic page' ? res.portal : portal;
-    res.notes.forEach(n => notes.add(n));
-    buttons += res.downloadButtons;
-    res.items.forEach(it => { if (!byUrl.has(it.url)) byUrl.set(it.url, { ...it, checked: true }); });
+
+  function merge(list) {
+    buttons = 0;
+    for (const res of list) {
+      if (res.portal !== 'Generic page' && (res.isTop || portal === 'Generic page')) portal = res.portal;
+      res.notes.forEach(n => notes.add(n));
+      buttons += res.downloadButtons;
+      res.items.forEach(it => { if (!byUrl.has(it.url)) byUrl.set(it.url, { ...it, checked: true }); });
+    }
   }
+
+  $('scan').disabled = true;
+  try {
+    setStatus('Scanning...');
+    merge(await scanFrames(tabId));
+    if ($('deepScan').checked) {
+      await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: scrollStep, args: [true] });
+      merge(await scanFrames(tabId));
+      // Keep scrolling until nothing moves 3 times in a row (the page stopped loading more).
+      let still = 0;
+      for (let round = 0; round < 400 && still < 3; round++) {
+        const moved = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: scrollStep, args: [false] });
+        merge(await scanFrames(tabId));
+        still = moved.some(r => r.result) ? 0 : still + 1;
+        setStatus('Scrolling through the page... ' + byUrl.size + ' files found so far. Keep this popup open.');
+      }
+      await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: scrollStep, args: [true] });
+    }
+  } catch (e) {
+    setStatus('Cannot scan this page: ' + e.message, true);
+    $('scan').disabled = false;
+    return;
+  }
+  $('scan').disabled = false;
+
   found = Array.from(byUrl.values());
   if (!found.length && buttons) {
     notes.add('No direct file links found, but this page has ' + buttons + ' "Download" button(s). Try "Click all Download buttons".');
@@ -97,7 +122,7 @@ $('scan').addEventListener('click', async () => {
   activeType = 'all';
   $('results').hidden = false;
   render();
-  setStatus(found.length ? '' : 'No downloadable files found on this page.');
+  setStatus(found.length ? 'Scan complete.' : 'No downloadable files found on this page.');
 });
 
 function render() {
@@ -151,8 +176,12 @@ $('download').addEventListener('click', async () => {
   const items = found.filter(f => f.checked).map(f => ({ url: f.url, name: f.name, type: f.type }));
   const r = await send({ type: 'addJobs', caseName: caseName(), items });
   if (r.error) { setStatus(r.error, true); return; }
-  setStatus('Queued ' + r.added + ' file(s)' + (r.skipped ? ', skipped ' + r.skipped + ' already queued' : '') +
-    '. Saving to Downloads/' + r.folder + '. You can close this popup.');
+  let msg = 'Queued ' + r.added + ' file(s)';
+  if (r.skipped) msg += ', skipped ' + r.skipped + ' already downloaded or queued';
+  if (r.replaced) msg += ', replaced ' + r.replaced + ' failed link(s) with fresh ones';
+  msg += '. Saving to Downloads/' + r.folder + '. You can close this popup.';
+  if (r.paused) msg += ' Downloads are PAUSED: press "Resume all" in the dashboard.';
+  setStatus(msg, r.paused);
 });
 
 $('clickAll').addEventListener('click', async () => {
