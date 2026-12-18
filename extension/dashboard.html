@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Case Downloader: Dashboard</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body class="dash">
+  <header>
+    <h1>Case Downloader</h1>
+    <span id="totals" class="muted"></span>
+  </header>
+
+  <div class="toolbar">
+    <label>Files at the same time
+      <input id="concurrency" type="number" min="1" max="16">
+    </label>
+    <label>Retries per file
+      <input id="retries" type="number" min="0" max="20">
+    </label>
+    <label>Main folder (inside Downloads)
+      <input id="rootFolder" type="text">
+    </label>
+    <button id="saveSettings">Save settings</button>
+    <button id="pauseResume"></button>
+  </div>
+
+  <div id="banners"></div>
+  <div id="cases"></div>
+
+  <script src="shared.js"></script>
+  <script src="dashboard.js"></script>
+</body>
+</html>

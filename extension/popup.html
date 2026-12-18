@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Case Downloader</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body class="popup">
+  <header>
+    <h1>Case Downloader</h1>
+    <button id="openDashboard" class="link">Open dashboard</button>
+  </header>
+
+  <label class="field">
+    <span>Case name (folder)</span>
+    <input id="caseName" type="text" placeholder="e.g. 2026-12 Springfield traffic stop">
+  </label>
+  <p id="folderHint" class="hint"></p>
+
+  <div class="row">
+    <button id="scan" class="primary">Scan this page</button>
+    <button id="clickAll">Click all "Download" buttons</button>
+  </div>
+
+  <label class="toggle">
+    <input id="capture" type="checkbox">
+    <span><b>Capture mode</b>: anything I download from any site goes into this case folder</span>
+  </label>
+
+  <section id="results" hidden>
+    <div class="portal"><span id="portal"></span> <span id="count" class="muted"></span></div>
+    <div id="notes"></div>
+    <div class="filters" id="filters"></div>
+    <div class="row small">
+      <button id="selectAll" class="link">Select all</button>
+      <button id="selectNone" class="link">Select none</button>
+    </div>
+    <ul id="list"></ul>
+    <button id="download" class="primary wide">Download</button>
+  </section>
+
+  <p id="status" class="status"></p>
+
+  <script src="shared.js"></script>
+  <script src="scanner.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
