@@ -28,7 +28,7 @@ const files = () => fs.existsSync(CASE_DIR) ? fs.readdirSync(CASE_DIR).filter(f 
     for (const w of ctx.serviceWorkers()) if ((await w.evaluate(() => chrome.runtime.getManifest().name)) === 'Case Downloader') sw = w;
     const extId = sw.url().split('/')[2];
     const send = msg => sw.evaluate(m => handlers[m.type](m), msg);
-    const jobs = async () => (await sw.evaluate(async () => (await chrome.storage.local.get('jobs')).jobs)) || [];
+    const jobs = async () => (await sw.evaluate(async () => (await handlers.getState()).jobs)) || [];
     const waitIdle = async () => {
       for (let i = 0; i < 30; i++) {
         await sleep(700);

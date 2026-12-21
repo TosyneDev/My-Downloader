@@ -15,6 +15,10 @@ class H(http.server.BaseHTTPRequestHandler):
             <button onclick="window.open('/btn/clip_2.mp4')">Download</button>
             <button>Download all</button></body></html>'''.encode()
             self.send_response(200); self.send_header('Content-Type','text/html'); self.end_headers(); self.wfile.write(body); return
+        if p == '/long':
+            rows = ''.join(f'<div style="height:30px"><a href="/tiny/Long_{i:04d}.mp4">Long_{i:04d}.mp4</a></div>' for i in range(1000))
+            body = ('<html><head><title>Long portal</title></head><body>' + rows + '</body></html>').encode()
+            self.send_response(200); self.send_header('Content-Type','text/html'); self.end_headers(); self.wfile.write(body); return
         if p == '/lazy':
             # A list that only keeps the visible rows on the page (like Google Drive or Axon).
             body = '''<html><head><title>Lazy portal</title></head><body>
@@ -37,6 +41,17 @@ class H(http.server.BaseHTTPRequestHandler):
             _, _, n, name = p.split('/', 3)
             data = os.urandom(int(n))
             self.send_response(200); self.send_header('Content-Type','video/mp4'); self.send_header('Content-Disposition','attachment; filename="'+name+'"'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data); return
+        if p.startswith('/medium/'):
+            # 3 MB sent over about 1.5 seconds.
+            self.send_response(200); self.send_header('Content-Type','application/octet-stream'); self.send_header('Content-Disposition','attachment'); self.send_header('Content-Length','3000000'); self.end_headers()
+            try:
+                for _ in range(30):
+                    self.wfile.write(os.urandom(100_000)); time.sleep(0.05)
+            except Exception:
+                pass
+            return
+        if p.startswith('/tiny/'):
+            self.send_response(200); self.send_header('Content-Type','application/octet-stream'); self.send_header('Content-Disposition','attachment'); self.send_header('Content-Length','10'); self.end_headers(); self.wfile.write(b'0123456789'); return
         if p.startswith('/slow/'):
             # A slow, large file, to see downloads in progress.
             total = 40_000_000

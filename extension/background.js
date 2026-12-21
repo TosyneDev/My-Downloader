@@ -6,7 +6,7 @@ importScripts('shared.js');
 
 const DEFAULTS = {
   settings: {
-    enabled: true, concurrency: 6, retries: 5, rootFolder: 'Case Downloads', paused: false, pauseReason: '',
+    enabled: true, concurrency: 6, retries: 5, rootFolder: 'Case Downloads', paused: false, pauseReason: '', autoClearDays: 30,
     keepAwake: true, hideBubble: true
   },
   jobs: [],
@@ -71,21 +71,51 @@ function describe(code) {
 let lock = Promise.resolve();
 let captureCache = { active: false, folder: '' };
 
+// The working copy lives in memory, so reading and changing it is instant however many
+// cases there are. Changes are written to storage in small batches (at most every 150 ms).
+let cache = null;
+let rev = 0;
+let flushTimer = null;
+let flushing = Promise.resolve();
+
 async function load() {
-  const s = await chrome.storage.local.get(Object.keys(DEFAULTS));
-  return {
+  if (cache) return cache;
+  const s = await chrome.storage.local.get(Object.keys(DEFAULTS).concat('_rev'));
+  if (cache) return cache; // loaded by someone else meanwhile
+  rev = s._rev || 0;
+  cache = {
     settings: { ...DEFAULTS.settings, ...(s.settings || {}) },
     jobs: s.jobs || [],
     capture: { ...DEFAULTS.capture, ...(s.capture || {}) },
     lastCase: s.lastCase || ''
   };
+  return cache;
+}
+
+function flush() {
+  clearTimeout(flushTimer);
+  flushTimer = null;
+  if (!cache) return flushing;
+  rev++;
+  const snapshot = { ...cache, _rev: rev };
+  flushing = flushing.then(() => chrome.storage.local.set(snapshot)).catch(() => {});
+  return flushing;
 }
 
 async function save(s) {
   captureCache = { active: s.capture.active && s.settings.enabled, folder: s.capture.folder };
-  await chrome.storage.local.set(s);
+  if (!flushTimer) flushTimer = setTimeout(flush, 150);
   updateBusy(s);
 }
+
+// If something else changes the stored data (another copy of the worker, a test, a restore),
+// drop the memory copy so the next read picks it up.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') return;
+  // Our own writes carry an increasing number; only we write it. Anything else came from outside.
+  if (changes._rev && changes._rev.newValue <= rev) return;
+  cache = null;
+});
 
 // Run fn with exclusive access to the state, then save it.
 function withState(fn) {
@@ -97,6 +127,27 @@ function withState(fn) {
   });
   lock = p.catch(() => {});
   return p;
+}
+
+// ---------- tidy-up: finished cases leave the list after a while ----------
+// Files stay on disk, and "Already downloaded" still works for them (it uses Chrome's download history).
+
+function pruneOldCases(s) {
+  const days = Number(s.settings.autoClearDays);
+  if (!days) return 0;
+  const cutoff = Date.now() - days * 86400000;
+  const last = new Map();
+  const busy = new Set();
+  for (const j of s.jobs) {
+    if (['queued', 'starting', 'active'].includes(j.status)) busy.add(j.folder);
+    const t = Math.max(j.doneAt || 0, j.rejectedAt || 0, j.addedAt || 0, j.startedAt || 0);
+    last.set(j.folder, Math.max(last.get(j.folder) || 0, t));
+  }
+  const old = new Set(Array.from(last.entries()).filter(([f, t]) => !busy.has(f) && t && t < cutoff).map(([f]) => f));
+  if (!old.size) return 0;
+  const before = s.jobs.length;
+  s.jobs = s.jobs.filter(j => !old.has(j.folder));
+  return before - s.jobs.length;
 }
 
 load().then(s => {
@@ -161,24 +212,79 @@ function formatWhen(ms) {
     d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 }
 
+// ---------- quick lookup of finished downloads ----------
+// Built once from Chrome's download history, then kept up to date, so checking a file
+// stays instant even with thousands of downloads in the history.
+
+let hist = null;
+let histLoading = null;
+
+function lastDirs(path) {
+  const parts = slashPath(path).split('/');
+  return parts.slice(-3, -1).join('/'); // "Case Downloads/Case name"
+}
+
+function histAdd(d) {
+  if (!hist || !d || d.state !== 'complete') return;
+  histRemove(d.id);
+  hist.byId.set(d.id, d);
+  for (const u of [d.url, d.finalUrl]) {
+    if (!u) continue;
+    const k = normalizeUrl(u);
+    if (!hist.byUrl.has(k)) hist.byUrl.set(k, []);
+    hist.byUrl.get(k).push(d);
+  }
+  const nk = lastDirs(d.filename) + '|' + plainName(baseName(d.filename));
+  if (!hist.byName.has(nk)) hist.byName.set(nk, []);
+  hist.byName.get(nk).push(d);
+}
+
+function histRemove(id) {
+  if (!hist || !hist.byId.has(id)) return;
+  const d = hist.byId.get(id);
+  hist.byId.delete(id);
+  for (const map of [hist.byUrl, hist.byName]) {
+    for (const [k, list] of map) {
+      const i = list.indexOf(d);
+      if (i >= 0) { list.splice(i, 1); if (!list.length) map.delete(k); }
+    }
+  }
+}
+
+async function historyIndex() {
+  if (hist) return hist;
+  if (!histLoading) {
+    histLoading = chrome.downloads.search({ state: 'complete', limit: 0 }).then(list => {
+      hist = { byId: new Map(), byUrl: new Map(), byName: new Map() };
+      list.forEach(histAdd);
+      histLoading = null;
+      return hist;
+    });
+  }
+  return histLoading;
+}
+
+chrome.downloads.onErased.addListener(id => histRemove(id));
+
 // Finds a finished download that is still on disk and is the same file.
 //   folder: case folder to look in (null = any case folder under rootFolder, link match only)
 //   name/size: same name in that folder, and same size when both sizes are known
-async function findExisting({ folder, rootFolder, url, name, size, excludeId, history }) {
-  const list = history || await chrome.downloads.search({ state: 'complete', limit: 0 });
-  const nurl = url ? normalizeUrl(url) : '';
-  const pname = name ? plainName(safeName(name, '', MAX_FILE)) : '';
-  for (const d of list) {
-    if (d.id === excludeId || d.exists === false) continue;
-    const path = slashPath(d.filename);
-    const dir = path.slice(0, path.lastIndexOf('/'));
-    const inFolder = folder ? dir.endsWith('/' + folder) : path.includes('/' + rootFolder + '/');
-    if (!inFolder) continue;
-    if (nurl && (normalizeUrl(d.url) === nurl || (d.finalUrl && normalizeUrl(d.finalUrl) === nurl))) return d;
-    if (folder && pname && plainName(baseName(path)) === pname) {
+async function findExisting({ folder, rootFolder, url, name, size, excludeId }) {
+  const h = await historyIndex();
+  const usable = d => d.id !== excludeId && d.exists !== false;
+  const inScope = d => folder ? lastDirs(d.filename) === folder : slashPath(d.filename).includes('/' + rootFolder + '/');
+  if (url) {
+    const hit = (h.byUrl.get(normalizeUrl(url)) || []).find(d => usable(d) && inScope(d));
+    if (hit) return hit;
+  }
+  if (folder && name) {
+    const key = folder + '|' + plainName(safeName(name, '', MAX_FILE));
+    const hit = (h.byName.get(key) || []).find(d => {
+      if (!usable(d)) return false;
       const a = d.fileSize > 0 ? d.fileSize : d.totalBytes;
-      if (!(a > 0) || !(size > 0) || a === size) return d;
-    }
+      return !(a > 0) || !(size > 0) || a === size;
+    });
+    if (hit) return hit;
   }
   return null;
 }
@@ -240,6 +346,7 @@ function notifyDuplicate(name, reason) {
 async function rejectDownload(item, record) {
   await chrome.downloads.cancel(item.id).catch(() => {});
   const [now] = await chrome.downloads.search({ id: item.id }).catch(() => []);
+  histRemove(item.id);
   if (now && now.state === 'complete') await chrome.downloads.removeFile(item.id).catch(() => {});
   await chrome.downloads.erase({ id: item.id }).catch(() => {});
   await withState(s => recordDuplicate(s, record));
@@ -427,6 +534,7 @@ chrome.downloads.onChanged.addListener(async delta => {
   if (state !== 'complete' && state !== 'interrupted') return;
 
   const [item] = await chrome.downloads.search({ id: delta.id });
+  if (item && item.state === 'complete') histAdd(item);
   const actions = [];
 
   await withState(s => {
@@ -440,6 +548,7 @@ chrome.downloads.onChanged.addListener(async delta => {
 
     if (state === 'complete') {
       if (item && isHtmlInsteadOfFile(item, j)) {
+        histRemove(delta.id);
         actions.push(() => chrome.downloads.removeFile(delta.id).catch(() => {}));
         failOrRetry(j, s, 'HTML_INSTEAD_OF_FILE');
         return;
@@ -501,6 +610,7 @@ async function reconcile() {
   const actions = [];
   await withState(st => {
     const now = Date.now();
+    pruneOldCases(st);
     for (const j of st.jobs) {
       if (j.status === 'starting' && now - (j.startingAt || 0) > 60000) j.status = 'queued';
       if (j.status !== 'active' || j.downloadId == null || !(j.downloadId in found)) continue;
@@ -510,6 +620,7 @@ async function reconcile() {
         failOrRetry(j, st, 'NETWORK_FAILED');
       } else if (item.state === 'complete') {
         if (isHtmlInsteadOfFile(item, j)) {
+          histRemove(id);
           actions.push(() => chrome.downloads.removeFile(id).catch(() => {}));
           failOrRetry(j, st, 'HTML_INSTEAD_OF_FILE');
         } else {
@@ -554,6 +665,8 @@ async function reconcile() {
   await pump();
 }
 
+self.addEventListener('beforeunload', () => { if (flushTimer) flush(); });
+
 chrome.alarms.create('watchdog', { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(a => { if (a.name === 'watchdog') reconcile(); });
 chrome.runtime.onStartup.addListener(reconcile);
@@ -568,7 +681,7 @@ function fileKey(name) {
 }
 
 // Is this file already downloaded (and still on disk), or already waiting in the queue?
-async function classify(s, folder, history, it) {
+async function classify(s, folder, it) {
   const url = normalizeUrl(it.url);
   const key = fileKey(it.name);
   const caseJobs = s.jobs.filter(j => j.folder === folder);
@@ -577,7 +690,7 @@ async function classify(s, folder, history, it) {
     return { kind: 'queued', reason: 'Already in the download queue' };
   }
   // Same link, or same file name (portals like Axon give a new link on every visit).
-  const d = await findExisting({ folder, url, name: key ? it.name : '', history });
+  const d = await findExisting({ folder, url, name: key ? it.name : '' });
   if (d) return { kind: 'downloaded', reason: alreadyReason(d, s.settings.rootFolder) };
   return null;
 }
@@ -588,7 +701,7 @@ const handlers = {
   },
 
   async addJobs({ caseName, items, force }) {
-    const history = await chrome.downloads.search({ state: 'complete', limit: 0 });
+    await historyIndex();
     const result = await withState(async s => {
       const folder = caseFolder(s.settings.rootFolder, caseName);
       s.lastCase = caseName;
@@ -596,7 +709,7 @@ const handlers = {
       const rejected = [];
       for (const it of items) {
         const url = normalizeUrl(it.url);
-        const verdict = await classify(s, folder, history, it);
+        const verdict = await classify(s, folder, it);
         if (force && verdict && verdict.kind === 'downloaded') {
           // The user chose "download again anyway".
           s.jobs = s.jobs.filter(j => !(j.folder === folder && j.status === 'duplicate' && normalizeUrl(j.url) === url));
@@ -635,12 +748,11 @@ const handlers = {
 
   // Used by the popup right after a scan, to tag files that are already downloaded.
   async checkDuplicates({ caseName, items }) {
-    const history = await chrome.downloads.search({ state: 'complete', limit: 0 });
     const s = await load();
     const folder = caseFolder(s.settings.rootFolder, caseName);
     const out = {};
     for (const it of items) {
-      const v = await classify(s, folder, history, it);
+      const v = await classify(s, folder, it);
       if (v) out[it.url] = v;
     }
     return out;
@@ -655,6 +767,11 @@ const handlers = {
       if (settings.rootFolder !== undefined) s.settings.rootFolder = safeName(settings.rootFolder, 'Case Downloads', MAX_ROOT);
       if (settings.keepAwake !== undefined) s.settings.keepAwake = !!settings.keepAwake;
       if (settings.hideBubble !== undefined) s.settings.hideBubble = !!settings.hideBubble;
+      if (settings.autoClearDays !== undefined) {
+        const d = Number(settings.autoClearDays);
+        s.settings.autoClearDays = Number.isNaN(d) ? 30 : Math.max(0, Math.min(3650, Math.round(d)));
+        pruneOldCases(s);
+      }
     });
     pump();
     return load();

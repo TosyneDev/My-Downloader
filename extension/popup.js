@@ -182,9 +182,13 @@ $('scan').addEventListener('click', async () => {
       merge(await scanFrames(tabId));
       // Keep scrolling until nothing moves 3 times in a row (the page stopped loading more).
       let still = 0;
+      let factor = 1;
       for (let round = 0; round < 400 && still < 3; round++) {
-        const moved = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: scrollStep, args: [false] });
+        const before = byUrl.size;
+        const moved = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: scrollStep, args: [false, factor] });
         merge(await scanFrames(tabId));
+        // New files appeared: go carefully. Nothing new: take bigger leaps.
+        factor = byUrl.size > before ? 1 : Math.min(factor * 2, 16);
         still = moved.some(r => r.result) ? 0 : still + 1;
         setStatus('Scrolling through the page... ' + byUrl.size + ' files found so far. Keep this popup open.');
       }

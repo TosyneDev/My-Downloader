@@ -25,7 +25,7 @@ const check = (ok, what) => { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (
     let sw;
     for (const w of ctx.serviceWorkers()) if ((await w.evaluate(() => chrome.runtime.getManifest().name)) === 'Case Downloader') sw = w;
     const extId = sw.url().split('/')[2];
-    const jobs = () => sw.evaluate(async () => (await chrome.storage.local.get('jobs')).jobs || []);
+    const jobs = () => sw.evaluate(async () => (await handlers.getState()).jobs || []);
     const send = msg => sw.evaluate(m => handlers[m.type](m), msg);
 
     // 1. Scroll-loaded list: only 12 of 150 rows exist on the page at any time.

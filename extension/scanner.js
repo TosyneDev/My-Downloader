@@ -204,7 +204,7 @@ async function clickDownloadButtons(mode, delayMs) {
 // Portals that load files as you scroll (or only keep visible rows on the page)
 // are scanned between steps, so nothing is missed.
 // reset=true scrolls everything back to the top first.
-async function scrollStep(reset) {
+async function scrollStep(reset, factor) {
   const areas = [document.scrollingElement || document.documentElement].concat(
     Array.from(document.querySelectorAll('body *')).filter(el =>
       el.scrollHeight > el.clientHeight + 40 && el.clientHeight > 100 &&
@@ -214,7 +214,8 @@ async function scrollStep(reset) {
   for (const el of areas) {
     if (reset) { el.scrollTop = 0; continue; }
     const before = el.scrollTop;
-    el.scrollTop = before + Math.max(150, el.clientHeight * 0.6);
+    // factor grows while no new files appear, so ordinary long pages are crossed quickly.
+    el.scrollTop = before + Math.max(150, el.clientHeight * 0.75 * (factor || 1));
     if (el.scrollTop > before + 1) {
       moved = true;
       // Tell the page right away, so lists that redraw on scroll update before we scan.
@@ -222,6 +223,7 @@ async function scrollStep(reset) {
       target.dispatchEvent(new Event('scroll'));
     }
   }
-  await new Promise(r => setTimeout(r, reset ? 400 : 700));
+  // Short pause while moving; a longer one at the bottom, where portals load the next batch.
+  await new Promise(r => setTimeout(r, reset ? 300 : moved ? 250 : 1200));
   return moved;
 }

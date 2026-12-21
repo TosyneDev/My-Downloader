@@ -93,6 +93,7 @@ async function refresh() {
     $('rootFolder').value = s.rootFolder;
     $('keepAwake').checked = s.keepAwake;
     $('hideBubble').checked = s.hideBubble;
+    $('autoClearDays').value = s.autoClearDays;
     settingsLoaded = true;
   }
   $('power').checked = s.enabled;
@@ -342,7 +343,7 @@ $('settingsBtn').onclick = () => {
 $('saveSettings').onclick = async () => {
   await send({ type: 'setSettings', settings: {
     concurrency: $('concurrency').value, retries: $('retries').value, rootFolder: $('rootFolder').value,
-    keepAwake: $('keepAwake').checked, hideBubble: $('hideBubble').checked
+    keepAwake: $('keepAwake').checked, hideBubble: $('hideBubble').checked, autoClearDays: $('autoClearDays').value
   } });
   settingsLoaded = false;
   $('settings').hidden = true;

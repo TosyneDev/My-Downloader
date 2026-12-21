@@ -29,6 +29,8 @@ A browser extension that downloads every file from a police records portal into 
 | Same file twice | Skips files already queued, already on disk, or with the same name under a new link |
 | Browser closed mid-download | Picks up again next time the browser opens |
 | Chrome's download pop-up appearing for every file | Hidden while a batch runs (can be turned off in the dashboard) |
+| Slowing down after months of use | Works from a memory copy and saves in small batches; finished cases leave the list after 30 days (adjustable, files stay on disk) |
+| Chrome stopping the extension's background worker mid-batch | Picks up exactly where it was: nothing lost, nothing downloaded twice |
 
 ## Portal support
 
@@ -131,6 +133,9 @@ node tests/reliability.js   # scroll-loaded lists, expired links, stuck download
 node tests/paste.js         # links pasted from an email, browser-page errors
 node tests/duplicates.js    # "Already downloaded" rejection, same name different size, Download anyway
 node tests/power.js         # on/off switch
+node tests/restart.js       # background worker stopped twice mid-batch
+node tests/stress.js        # months of use: 20 old cases, 3,000 downloads in history, 300-file batch
+node tests/scanspeed.js     # scanning a 1,000-file page and a scroll-loaded list
 ```
 
 ## Roadmap

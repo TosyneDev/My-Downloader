@@ -35,6 +35,10 @@
       <input id="rootFolder" type="text">
       <small>Each case gets its own folder in here.</small>
     </label>
+    <label>Tidy up finished cases after (days)
+      <input id="autoClearDays" type="number" min="0" max="3650">
+      <small>Removes them from this list only. Files stay on disk. 0 = never.</small>
+    </label>
     <label class="check"><input id="keepAwake" type="checkbox"> Keep computer awake while downloading</label>
     <label class="check"><input id="hideBubble" type="checkbox"> Hide Chrome's download pop-up during a batch</label>
     <button id="saveSettings" class="primary">Save settings</button>

@@ -38,7 +38,7 @@ const sleep = ms => new Promise(r=>setTimeout(r,ms));
   await pop.fill('#caseName','Button Case');
   await pop.dispatchEvent('#caseName','input');
   await pop.click('#clickAll'); await sleep(6000);
-  const st = await sw.evaluate(async()=> (await chrome.storage.local.get('jobs')).jobs.map(j=>[j.folder,j.status,j.attempts,j.error||'',(j.savedAs||'').split('/').slice(-3).join('/')]));
+  const st = await sw.evaluate(async()=> (await handlers.getState()).jobs.map(j=>[j.folder,j.status,j.attempts,j.error||'',(j.savedAs||'').split('/').slice(-3).join('/')]));
   console.log(st.map(x=>x.join(' | ')).join('\n'));
   await dash.screenshot({path:path.join(__dirname,'out/dash.png'), fullPage:true});
   await pop.screenshot({path:path.join(__dirname,'out/pop.png')});

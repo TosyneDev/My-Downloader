@@ -25,7 +25,7 @@ const check = (ok, what) => { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (
     for (const w of ctx.serviceWorkers()) if ((await w.evaluate(() => chrome.runtime.getManifest().name)) === 'Case Downloader') sw = w;
     const extId = sw.url().split('/')[2];
     const send = msg => sw.evaluate(m => handlers[m.type](m), msg);
-    const jobs = async () => (await sw.evaluate(async () => (await chrome.storage.local.get('jobs')).jobs)) || [];
+    const jobs = async () => (await sw.evaluate(async () => (await handlers.getState()).jobs)) || [];
     const badge = () => sw.evaluate(() => chrome.action.getBadgeText({}));
     const portal = await ctx.newPage();
     await portal.goto(BASE + '/portal');

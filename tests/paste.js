@@ -55,7 +55,7 @@ const check = (ok, what) => { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (
     let jobs = [];
     for (let i = 0; i < 20; i++) {
       await sleep(1000);
-      jobs = (await sw.evaluate(async () => (await chrome.storage.local.get('jobs')).jobs)) || [];
+      jobs = (await sw.evaluate(async () => (await handlers.getState()).jobs)) || [];
       if (jobs.length === 2 && jobs.every(j => ['done', 'failed'].includes(j.status))) break;
     }
     for (const j of jobs) console.log('  ', j.status, (j.savedAs || j.url).split('/').slice(-3).join('/'), j.error || '');
