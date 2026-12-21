@@ -8,7 +8,7 @@ const lastBytes = new Map(); // downloadId -> {bytes, time} for speed
 
 const STATUS_LABEL = {
   queued: 'Waiting', starting: 'Starting', active: 'Downloading', done: 'Done',
-  failed: 'Failed', canceled: 'Canceled'
+  failed: 'Failed', canceled: 'Canceled', duplicate: 'Already downloaded'
 };
 
 async function refresh() {
@@ -63,7 +63,7 @@ async function refresh() {
   }
 
   Array.from(groups.entries()).reverse().forEach(([folder, jobs]) => {
-    const c = { queued: 0, starting: 0, active: 0, done: 0, failed: 0, canceled: 0 };
+    const c = { queued: 0, starting: 0, active: 0, done: 0, failed: 0, canceled: 0, duplicate: 0 };
     let doneBytes = 0, liveBytes = 0, liveTotal = 0, speed = 0;
     jobs.forEach(j => {
       c[j.status] = (c[j.status] || 0) + 1;
@@ -83,7 +83,7 @@ async function refresh() {
       }
     });
     totalSpeed += speed;
-    const total = jobs.length;
+    const total = jobs.length - c.duplicate; // rejected duplicates are not work to do
     const finished = c.done + c.failed + c.canceled;
     const pct = total ? Math.round((c.done / total) * 100) : 0;
 
@@ -124,9 +124,10 @@ async function refresh() {
     if (c.queued) parts.push(c.queued + ' waiting');
     if (c.failed) parts.push(c.failed + ' failed');
     if (c.canceled) parts.push(c.canceled + ' canceled');
+    if (c.duplicate) parts.push(c.duplicate + ' rejected (already downloaded)');
     parts.push(formatBytes(doneBytes + liveBytes) + ' saved');
     if (speed) parts.push(formatBytes(speed) + '/s');
-    if (finished === total && !c.failed && !c.canceled) parts.push('ALL FILES COMPLETE');
+    if (total && finished === total && !c.failed && !c.canceled) parts.push('ALL FILES COMPLETE');
     stats.textContent = parts.join('  ·  ');
 
     const det = document.createElement('details');
@@ -139,9 +140,9 @@ async function refresh() {
     sum.textContent = 'Show files';
     det.appendChild(sum);
     const table = document.createElement('table');
-    table.innerHTML = '<thead><tr><th>File</th><th>Status</th><th>Progress</th><th>Note</th></tr></thead>';
+    table.innerHTML = '<thead><tr><th>File</th><th>Status</th><th>Progress</th><th>Note</th><th></th></tr></thead>';
     const tbody = document.createElement('tbody');
-    const order = { active: 0, starting: 1, failed: 2, canceled: 3, queued: 4, done: 5 };
+    const order = { active: 0, starting: 1, failed: 2, canceled: 3, duplicate: 4, queued: 5, done: 6 };
     jobs.slice().sort((a, b) => order[a.status] - order[b.status]).forEach(j => {
       const tr = document.createElement('tr');
       const name = j.savedAs ? j.savedAs.split(/[\\/]/).pop() : (j.name || j.url);
@@ -153,7 +154,10 @@ async function refresh() {
       } else if (j.status === 'done') {
         progress = formatBytes(j.bytes || 0);
       }
-      const note = j.status === 'done' ? '' : (j.error || '') + (j.attempts ? ' (attempt ' + j.attempts + ')' : '');
+      let note = j.status === 'done' ? '' : (j.error || '') + (j.attempts ? ' (attempt ' + j.attempts + ')' : '');
+      if (j.status === 'duplicate') {
+        note = (j.error || 'Already downloaded') + (j.rejectCount > 1 ? ' (rejected ' + j.rejectCount + ' times)' : '');
+      }
       [name, STATUS_LABEL[j.status] || j.status, progress, note].forEach((v, i) => {
         const td = document.createElement('td');
         td.textContent = v;
@@ -161,6 +165,14 @@ async function refresh() {
         if (i === 1) td.className = 'st-' + j.status;
         tr.appendChild(td);
       });
+      const act = document.createElement('td');
+      if (j.status === 'duplicate' && /^https?:/i.test(j.url || '')) {
+        const b = btn('Download anyway', () => send({ type: 'downloadAnyway', jobId: j.id }));
+        b.className = 'link';
+        b.title = 'Use this if you deleted or moved the file and need it again';
+        act.appendChild(b);
+      }
+      tr.appendChild(act);
       tbody.appendChild(tr);
     });
     table.appendChild(tbody);

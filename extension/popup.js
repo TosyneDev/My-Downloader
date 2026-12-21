@@ -23,6 +23,20 @@ function friendlyPageError(e) {
   return m;
 }
 
+// Explains what happened after adding files, including any rejected as already downloaded.
+function addResultMessage(r, word) {
+  let msg = 'Queued ' + r.added + ' ' + word + '(s)';
+  if (r.inQueue) msg += ', ' + r.inQueue + ' already in the queue';
+  if (r.replaced) msg += ', replaced ' + r.replaced + ' failed link(s) with fresh ones';
+  msg += '. Saving to Downloads/' + r.folder + '.';
+  if (r.rejected && r.rejected.length) {
+    msg += ' REJECTED ' + r.rejected.length + ' (Already downloaded): ' +
+      r.rejected.slice(0, 3).map(x => x.name).join(', ') + (r.rejected.length > 3 ? ' and ' + (r.rejected.length - 3) + ' more' : '') + '.';
+  }
+  if (r.paused) msg += ' Downloads are PAUSED: press "Resume all" in the dashboard.';
+  return msg;
+}
+
 async function getTabId() {
   // ?tab=<id> lets the automated tests point the popup at a tab.
   const fromUrl = new URLSearchParams(location.search).get('tab');
@@ -94,6 +108,14 @@ $('caseName').addEventListener('input', () => {
   }
   updateFolderHint();
   send({ type: 'setLastCase', caseName: caseName() });
+  if (found.length) {
+    clearTimeout(window._dupTimer);
+    window._dupTimer = setTimeout(async () => {
+      found.forEach(f => { f.checked = true; });
+      await tagDuplicates();
+      render();
+    }, 400);
+  }
   if ($('capture').checked && caseName()) send({ type: 'setCapture', active: true, caseName: caseName() });
 });
 
@@ -168,9 +190,24 @@ $('scan').addEventListener('click', async () => {
   });
   activeType = 'all';
   $('results').hidden = false;
+  await tagDuplicates();
   render();
-  setStatus(found.length ? 'Scan complete.' : 'No downloadable files found on this page.');
+  const dupes = found.filter(f => f.dup && f.dup.kind === 'downloaded').length;
+  setStatus(!found.length ? 'No downloadable files found on this page.'
+    : 'Scan complete.' + (dupes ? ' ' + dupes + ' file(s) are already downloaded and were unticked.' : ''));
 });
+
+// Marks files that are already downloaded (or already queued) for this case, and unticks them.
+async function tagDuplicates() {
+  found.forEach(f => { f.dup = null; });
+  if (!caseName() || !found.length) return;
+  const map = await send({ type: 'checkDuplicates', caseName: caseName(), items: found.map(f => ({ url: f.url, name: f.name })) });
+  if (!map || map.error) return;
+  found.forEach(f => {
+    f.dup = map[f.url] || null;
+    if (f.dup) f.checked = false;
+  });
+}
 
 function render() {
   const counts = { all: found.length };
@@ -182,7 +219,7 @@ function render() {
     b.textContent = t + ' (' + counts[t] + ')';
     b.onclick = () => {
       activeType = t;
-      found.forEach(f => { f.checked = t === 'all' || f.type === t; });
+      found.forEach(f => { f.checked = !f.dup && (t === 'all' || f.type === t); });
       render();
     };
     $('filters').appendChild(b);
@@ -202,7 +239,16 @@ function render() {
     span.title = f.url;
     const tag = document.createElement('em');
     tag.textContent = f.type;
-    li.append(cb, span, tag);
+    if (f.dup) {
+      const flag = document.createElement('b');
+      flag.className = 'dup';
+      flag.textContent = f.dup.kind === 'queued' ? 'In queue' : 'Already downloaded';
+      flag.title = f.dup.reason;
+      li.classList.add('is-dup');
+      li.append(cb, span, flag, tag);
+    } else {
+      li.append(cb, span, tag);
+    }
     list.appendChild(li);
   });
   updateCount();
@@ -215,20 +261,25 @@ function updateCount() {
   $('download').disabled = n === 0;
 }
 
-$('selectAll').onclick = () => { found.forEach(f => { f.checked = activeType === 'all' || f.type === activeType; }); render(); };
+$('selectAll').onclick = () => { found.forEach(f => { f.checked = !f.dup && (activeType === 'all' || f.type === activeType); }); render(); };
 $('selectNone').onclick = () => { found.forEach(f => { f.checked = false; }); render(); };
 
 $('download').addEventListener('click', async () => {
   if (!requireCase()) return;
-  const items = found.filter(f => f.checked).map(f => ({ url: f.url, name: f.name, type: f.type }));
-  const r = await send({ type: 'addJobs', caseName: caseName(), items });
+  const picked = found.filter(f => f.checked);
+  const again = picked.filter(f => f.dup && f.dup.kind === 'downloaded');
+  let force = false;
+  if (again.length) {
+    force = confirm(again.length + ' of the ticked files are ALREADY DOWNLOADED:\n\n' +
+      again.slice(0, 5).map(f => '  ' + f.name).join('\n') + (again.length > 5 ? '\n  and ' + (again.length - 5) + ' more' : '') +
+      '\n\nOK = download them again anyway (as extra copies)\nCancel = skip them (recommended)');
+  }
+  const items = picked.map(f => ({ url: f.url, name: f.name, type: f.type }));
+  const r = await send({ type: 'addJobs', caseName: caseName(), items, force });
   if (r.error) { setStatus(r.error, true); return; }
-  let msg = 'Queued ' + r.added + ' file(s)';
-  if (r.skipped) msg += ', skipped ' + r.skipped + ' already downloaded or queued';
-  if (r.replaced) msg += ', replaced ' + r.replaced + ' failed link(s) with fresh ones';
-  msg += '. Saving to Downloads/' + r.folder + '. You can close this popup.';
-  if (r.paused) msg += ' Downloads are PAUSED: press "Resume all" in the dashboard.';
-  setStatus(msg, r.paused);
+  setStatus(addResultMessage(r, 'file'), r.paused || (!r.added && r.rejected.length));
+  await tagDuplicates();
+  render();
 });
 
 $('clickAll').addEventListener('click', async () => {
@@ -301,9 +352,7 @@ $('downloadLinks').addEventListener('click', async () => {
     const r = await send({ type: 'addJobs', caseName: caseName(),
       items: files.map(f => ({ url: f.url, name: f.name, type: 'other', source: 'paste' })) });
     if (r.error) { setStatus(r.error, true); return; }
-    msg += 'Downloading ' + r.added + ' link(s) into Downloads/' + r.folder + '.';
-    if (r.skipped) msg += ' Skipped ' + r.skipped + ' already downloaded.';
-    msg += ' Open the dashboard to watch progress.';
+    msg += addResultMessage(r, 'link');
   }
   if (pages.length) {
     msg += (msg ? ' ' : '') + pages.length + ' link(s) open a portal page (not a file): press "Open them in tabs", then on each page click Case Downloader and "Scan this page".';

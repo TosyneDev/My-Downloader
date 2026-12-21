@@ -84,3 +84,8 @@ details summary { cursor: pointer; color: var(--muted); margin-top: 8px; }
 .paste textarea { width: 100%; box-sizing: border-box; margin: 8px 0; background: var(--bg); color: var(--text);
   border: 1px solid var(--line); border-radius: 6px; padding: 7px; font: inherit; font-size: 12px; resize: vertical; }
 .paste .row { margin-bottom: 0; }
+
+#list li.is-dup span { color: var(--muted); }
+b.dup { background: #3a2a10; color: var(--warn); border: 1px solid var(--warn); border-radius: 10px;
+  padding: 1px 6px; font-size: 10px; font-weight: 600; white-space: nowrap; }
+.st-duplicate { color: var(--warn); font-weight: 600; }

@@ -51,7 +51,7 @@ const check = (ok, what) => { console.log((ok ? 'PASS ' : 'FAIL ') + what); if (
     await pop.click('#downloadLinks'); await sleep(500);
     const msg = await pop.textContent('#status');
     console.log('  message:', msg);
-    check(/Downloading 2 link/.test(msg) && /1 link\(s\) open a portal page/.test(msg), 'email text: 2 links downloaded, Drive folder flagged to open and scan');
+    check(/Queued 2 link/.test(msg) && /1 link\(s\) open a portal page/.test(msg), 'email text: 2 links downloaded, Drive folder flagged to open and scan');
     let jobs = [];
     for (let i = 0; i < 20; i++) {
       await sleep(1000);

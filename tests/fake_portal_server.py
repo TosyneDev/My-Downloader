@@ -32,6 +32,11 @@ class H(http.server.BaseHTTPRequestHandler):
             # Like an Axon "download" link from an email: a signed link that sends a ZIP.
             data = os.urandom(2_000_000)
             self.send_response(200); self.send_header('Content-Type','application/zip'); self.send_header('Content-Disposition','attachment; filename="Kenosha_Evidence_Package.zip"'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data); return
+        if p.startswith('/sized/'):
+            # /sized/<bytes>/<name>: same file name, chosen size.
+            _, _, n, name = p.split('/', 3)
+            data = os.urandom(int(n))
+            self.send_response(200); self.send_header('Content-Type','video/mp4'); self.send_header('Content-Disposition','attachment; filename="'+name+'"'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data); return
         if p.startswith('/expired/'):
             # Session ended: the server answers with a login page instead of the file.
             body = b'<html><body>Your session has expired. Please sign in.</body></html>'

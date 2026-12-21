@@ -123,6 +123,7 @@ function updateBusy(s) {
 // ---------- routing files into the case folder ----------
 
 // Filled just before a download starts, read when Chrome picks the file name.
+// Values are { folder, jobId }.
 const routeByUrl = new Map();
 const routeById = new Map();
 
@@ -130,29 +131,165 @@ function baseName(path) {
   return String(path || '').split(/[\\/]/).pop();
 }
 
+// ---------- "Already downloaded" check ----------
+
+function slashPath(p) {
+  return String(p || '').replace(/\\/g, '/');
+}
+
+// "Clip (2).mp4" and "Clip.mp4" are the same file name (Chrome adds " (2)" for copies).
+function plainName(name) {
+  return String(name || '').toLowerCase().replace(/ \(\d+\)(\.[^.]*)?$/, '$1');
+}
+
+function formatWhen(ms) {
+  if (!ms) return '';
+  const d = new Date(ms);
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + ' ' +
+    d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+}
+
+// Finds a finished download that is still on disk and is the same file.
+//   folder: case folder to look in (null = any case folder under rootFolder, link match only)
+//   name/size: same name in that folder, and same size when both sizes are known
+async function findExisting({ folder, rootFolder, url, name, size, excludeId, history }) {
+  const list = history || await chrome.downloads.search({ state: 'complete', limit: 0 });
+  const nurl = url ? normalizeUrl(url) : '';
+  const pname = name ? plainName(safeName(name, '', MAX_FILE)) : '';
+  for (const d of list) {
+    if (d.id === excludeId || d.exists === false) continue;
+    const path = slashPath(d.filename);
+    const dir = path.slice(0, path.lastIndexOf('/'));
+    const inFolder = folder ? dir.endsWith('/' + folder) : path.includes('/' + rootFolder + '/');
+    if (!inFolder) continue;
+    if (nurl && (normalizeUrl(d.url) === nurl || (d.finalUrl && normalizeUrl(d.finalUrl) === nurl))) return d;
+    if (folder && pname && plainName(baseName(path)) === pname) {
+      const a = d.fileSize > 0 ? d.fileSize : d.totalBytes;
+      if (!(a > 0) || !(size > 0) || a === size) return d;
+    }
+  }
+  return null;
+}
+
+function alreadyReason(d, rootFolder) {
+  const path = slashPath(d.filename);
+  const i = path.indexOf('/' + rootFolder + '/');
+  const shown = i >= 0 ? path.slice(i + 1) : baseName(path);
+  return 'Already downloaded: saved as ' + shown + (d.endTime ? ' on ' + formatWhen(Date.parse(d.endTime)) : '');
+}
+
+// Records a rejected duplicate so it shows in the dashboard (one row per file, with a count).
+function recordDuplicate(s, { folder, name, url, reason, jobId }) {
+  if (jobId) {
+    // Only a file still waiting or downloading can become a duplicate, never a finished one.
+    const j = s.jobs.find(x => x.id === jobId && ['queued', 'starting', 'active'].includes(x.status));
+    if (j) {
+      j.status = 'duplicate'; j.error = reason; j.downloadId = null; j.rejectedAt = Date.now();
+      j.rejectCount = (j.rejectCount || 0) + 1;
+      return;
+    }
+  }
+  const key = plainName(name);
+  const existing = s.jobs.find(j => j.folder === folder && j.status === 'duplicate' &&
+    (normalizeUrl(j.url) === normalizeUrl(url) || (key && plainName(j.name) === key)));
+  if (existing) {
+    existing.rejectCount = (existing.rejectCount || 1) + 1;
+    existing.rejectedAt = Date.now();
+    existing.error = reason;
+    return;
+  }
+  s.jobs.push({
+    id: crypto.randomUUID(), folder, url, name, status: 'duplicate', error: reason,
+    source: 'rejected', attempts: 0, addedAt: Date.now(), rejectedAt: Date.now(), rejectCount: 1
+  });
+}
+
+// One notification for a burst of rejections (e.g. clicking 50 files again).
+let notifyBuffer = [];
+let notifyTimer = null;
+function notifyDuplicate(name, reason) {
+  notifyBuffer.push({ name, reason });
+  if (notifyTimer) return;
+  notifyTimer = setTimeout(() => {
+    const items = notifyBuffer;
+    notifyBuffer = [];
+    notifyTimer = null;
+    const title = items.length === 1 ? 'Already downloaded' : items.length + ' files already downloaded';
+    const message = items.length === 1
+      ? items[0].name + '\n' + items[0].reason.replace(/^Already downloaded: /, '') + '\nThis download was canceled.'
+      : items.slice(0, 3).map(i => i.name).join(', ') + (items.length > 3 ? ' and ' + (items.length - 3) + ' more' : '') +
+        '. These downloads were canceled. See the dashboard for details.';
+    try {
+      chrome.notifications.create({ type: 'basic', iconUrl: 'icons/icon128.png', title, message, priority: 1 });
+    } catch (e) { /* notifications not available */ }
+  }, 1200);
+}
+
+async function rejectDownload(item, record) {
+  await chrome.downloads.cancel(item.id).catch(() => {});
+  const [now] = await chrome.downloads.search({ id: item.id }).catch(() => []);
+  if (now && now.state === 'complete') await chrome.downloads.removeFile(item.id).catch(() => {});
+  await chrome.downloads.erase({ id: item.id }).catch(() => {});
+  await withState(s => recordDuplicate(s, record));
+  notifyDuplicate(record.name, record.reason);
+  pump();
+}
+
 chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
-  const folder = routeById.get(item.id) || routeByUrl.get(normalizeUrl(item.url));
-  const name = safeName(baseName(item.filename), 'file', MAX_FILE);
-  if (folder) {
-    suggest({ filename: folder + '/' + name, conflictAction: 'uniquify' });
-    return;
-  }
-  if (captureCache.active && captureCache.folder && item.byExtensionId !== chrome.runtime.id) {
-    // Capture mode: a download the portal started itself goes into the case folder too.
-    const capFolder = captureCache.folder;
-    suggest({ filename: capFolder + '/' + name, conflictAction: 'uniquify' });
-    withState(s => {
-      if (s.jobs.some(j => j.downloadId === item.id)) return;
-      s.jobs.push({
-        id: crypto.randomUUID(), folder: capFolder, url: item.url, name,
-        status: 'active', downloadId: item.id, attempts: 0, source: 'capture',
-        addedAt: Date.now(), startedAt: Date.now(), lastProgressAt: Date.now()
-      });
-    });
-    return;
-  }
-  suggest();
+  decideFilename(item, suggest);
+  return true; // we answer asynchronously
 });
+
+async function decideFilename(item, suggest) {
+  let answered = false;
+  const answer = x => {
+    if (answered) return;
+    answered = true;
+    try { x ? suggest(x) : suggest(); } catch (e) { /* already answered */ }
+  };
+  try {
+    const route = routeById.get(item.id) || routeByUrl.get(normalizeUrl(item.url));
+    const name = safeName(baseName(item.filename), 'file', MAX_FILE);
+    const s = await load();
+    const size = item.totalBytes > 0 ? item.totalBytes : (item.fileSize > 0 ? item.fileSize : 0);
+    const capture = !route && captureCache.active && captureCache.folder && item.byExtensionId !== chrome.runtime.id;
+    const folder = route ? route.folder : (capture ? captureCache.folder : null);
+
+    // Check BEFORE letting Chrome save the file, so even a tiny file cannot slip through.
+    // Our own queue downloads are checked unless the user chose "Download anyway".
+    // Downloads the extension starts for itself (like the CSV report) are never checked.
+    const shouldCheck = route ? !route.force : item.byExtensionId !== chrome.runtime.id;
+    if (shouldCheck) {
+      const d = await findExisting(folder
+        ? { folder, url: item.url, name, size, excludeId: item.id }
+        // An ordinary download: only rejected if this exact link is already saved in a case folder.
+        : { folder: null, rootFolder: s.settings.rootFolder, url: item.url, excludeId: item.id });
+      if (d) {
+        await chrome.downloads.cancel(item.id).catch(() => {});
+        answer();
+        const where = folder || slashPath(d.filename).split('/').slice(-3, -1).join('/');
+        await rejectDownload(item, { folder: where, name, url: item.url, reason: alreadyReason(d, s.settings.rootFolder), jobId: route && route.jobId });
+        return;
+      }
+    }
+
+    if (!folder) { answer(); return; }
+    answer({ filename: folder + '/' + name, conflictAction: 'uniquify' });
+    if (capture) {
+      // Capture mode: track the download the portal started, so it shows in the dashboard.
+      await withState(st => {
+        if (st.jobs.some(j => j.downloadId === item.id)) return;
+        st.jobs.push({
+          id: crypto.randomUUID(), folder, url: item.url, name,
+          status: 'active', downloadId: item.id, attempts: 0, source: 'capture',
+          addedAt: Date.now(), startedAt: Date.now(), lastProgressAt: Date.now()
+        });
+      });
+    }
+  } catch (e) {
+    answer();
+  }
+}
 
 // ---------- the queue ----------
 
@@ -174,7 +311,7 @@ async function pump() {
       if (j.status === 'queued' && (!j.notBefore || j.notBefore <= now)) {
         j.status = 'starting';
         j.startingAt = now;
-        out.push({ id: j.id, url: j.url, folder: j.folder });
+        out.push({ id: j.id, url: j.url, folder: j.folder, force: !!j.force });
         slots--;
       }
     }
@@ -186,10 +323,12 @@ async function pump() {
 }
 
 async function startJob(job) {
-  routeByUrl.set(normalizeUrl(job.url), job.folder);
+  routeByUrl.set(normalizeUrl(job.url), { folder: job.folder, jobId: job.id, force: job.force });
   try {
     const downloadId = await chrome.downloads.download({ url: job.url, saveAs: false, conflictAction: 'uniquify' });
-    routeById.set(downloadId, job.folder);
+    routeById.set(downloadId, { folder: job.folder, jobId: job.id, force: job.force });
+    // From now on this download is known by its id; the link alone must not match a later manual click.
+    routeByUrl.delete(normalizeUrl(job.url));
     await withState(s => {
       const j = s.jobs.find(x => x.id === job.id);
       if (j && j.status === 'starting') {
@@ -207,7 +346,7 @@ async function startJob(job) {
       if (j) failOrRetry(j, s, String(e && e.message || e));
     });
   } finally {
-    setTimeout(() => routeByUrl.delete(normalizeUrl(job.url)), 60000);
+    routeByUrl.delete(normalizeUrl(job.url));
   }
 }
 
@@ -283,7 +422,7 @@ chrome.downloads.onChanged.addListener(async delta => {
       // The download finished before we stored its id.
       j = s.jobs.find(x => x.status === 'starting' && normalizeUrl(x.url) === normalizeUrl(item.url));
     }
-    if (!j || j.status === 'canceled') return;
+    if (!j || j.status === 'canceled' || j.status === 'duplicate') return;
     j.downloadId = delta.id;
 
     if (state === 'complete') {
@@ -415,53 +554,83 @@ function fileKey(name) {
   return /\.[a-z0-9]{2,5}$/.test(n) ? n : '';
 }
 
+// Is this file already downloaded (and still on disk), or already waiting in the queue?
+async function classify(s, folder, history, it) {
+  const url = normalizeUrl(it.url);
+  const key = fileKey(it.name);
+  const caseJobs = s.jobs.filter(j => j.folder === folder);
+  if (caseJobs.some(j => ['queued', 'starting', 'active'].includes(j.status) &&
+      (normalizeUrl(j.url) === url || (key && fileKey(j.name) === key)))) {
+    return { kind: 'queued', reason: 'Already in the download queue' };
+  }
+  // Same link, or same file name (portals like Axon give a new link on every visit).
+  const d = await findExisting({ folder, url, name: key ? it.name : '', history });
+  if (d) return { kind: 'downloaded', reason: alreadyReason(d, s.settings.rootFolder) };
+  return null;
+}
+
 const handlers = {
   async getState() {
     return load();
   },
 
-  async addJobs({ caseName, items }) {
-    // Files that are already finished and still on disk in this case folder.
-    const s0 = await load();
-    const folder0 = caseFolder(s0.settings.rootFolder, caseName);
-    const onDisk = new Set();
-    const finished = await chrome.downloads.search({ state: 'complete', limit: 0 });
-    for (const d of finished) {
-      if (d.exists === false) continue;
-      const path = String(d.filename || '').replace(/\\/g, '/');
-      if (path.includes('/' + folder0 + '/')) onDisk.add(normalizeUrl(d.url));
-    }
-
-    const result = await withState(s => {
+  async addJobs({ caseName, items, force }) {
+    const history = await chrome.downloads.search({ state: 'complete', limit: 0 });
+    const result = await withState(async s => {
       const folder = caseFolder(s.settings.rootFolder, caseName);
       s.lastCase = caseName;
-      const caseJobs = s.jobs.filter(j => j.folder === folder);
-      const live = caseJobs.filter(j => !['failed', 'canceled'].includes(j.status));
-      const knownUrls = new Set(live.map(j => normalizeUrl(j.url)));
-      const knownNames = new Set(live.map(j => fileKey(j.name)).filter(Boolean));
-      let added = 0, skipped = 0, replaced = 0;
+      let added = 0, replaced = 0, inQueue = 0;
+      const rejected = [];
       for (const it of items) {
         const url = normalizeUrl(it.url);
-        const key = fileKey(it.name);
-        // Same link, same file name (portals often give a new link each visit), or already on disk.
-        if (knownUrls.has(url) || (key && knownNames.has(key)) || onDisk.has(url)) { skipped++; continue; }
+        const verdict = await classify(s, folder, history, it);
+        if (force && verdict && verdict.kind === 'downloaded') {
+          // The user chose "download again anyway".
+          s.jobs = s.jobs.filter(j => !(j.folder === folder && j.status === 'duplicate' && normalizeUrl(j.url) === url));
+          s.jobs.push({
+            id: crypto.randomUUID(), folder, url, name: it.name || '', type: it.type || '', force: true,
+            status: 'queued', attempts: 0, source: it.source === 'paste' ? 'paste' : 'scan', addedAt: Date.now()
+          });
+          added++;
+          continue;
+        }
+        if (verdict && verdict.kind === 'queued') { inQueue++; continue; }
+        if (verdict && verdict.kind === 'downloaded') {
+          const name = it.name || baseName(new URL(url).pathname) || url;
+          recordDuplicate(s, { folder, name, url, reason: verdict.reason });
+          rejected.push({ name, reason: verdict.reason });
+          continue;
+        }
         // A failed or canceled copy of this file is replaced by the fresh link.
+        const key = fileKey(it.name);
         const before = s.jobs.length;
-        s.jobs = s.jobs.filter(j => !(j.folder === folder && ['failed', 'canceled'].includes(j.status) &&
+        s.jobs = s.jobs.filter(j => !(j.folder === folder && ['failed', 'canceled', 'duplicate'].includes(j.status) &&
           (normalizeUrl(j.url) === url || (key && fileKey(j.name) === key))));
         if (s.jobs.length < before) replaced++;
-        knownUrls.add(url);
-        if (key) knownNames.add(key);
         s.jobs.push({
           id: crypto.randomUUID(), folder, url, name: it.name || '', type: it.type || '',
           status: 'queued', attempts: 0, source: it.source === 'paste' ? 'paste' : 'scan', addedAt: Date.now()
         });
         added++;
       }
-      return { added, skipped, replaced, folder, paused: s.settings.paused };
+      return { added, inQueue, replaced, rejected, skipped: inQueue + rejected.length, folder, paused: s.settings.paused };
     });
+    if (result.rejected.length) result.rejected.forEach(r => notifyDuplicate(r.name, r.reason));
     pump();
     return result;
+  },
+
+  // Used by the popup right after a scan, to tag files that are already downloaded.
+  async checkDuplicates({ caseName, items }) {
+    const history = await chrome.downloads.search({ state: 'complete', limit: 0 });
+    const s = await load();
+    const folder = caseFolder(s.settings.rootFolder, caseName);
+    const out = {};
+    for (const it of items) {
+      const v = await classify(s, folder, history, it);
+      if (v) out[it.url] = v;
+    }
+    return out;
   },
 
   async setSettings({ settings }) {
@@ -503,6 +672,18 @@ const handlers = {
     for (const id of ids) await chrome.downloads.resume(id).catch(() => {});
     pump();
     return true;
+  },
+
+  // "Download anyway" on a row that was rejected as already downloaded.
+  async downloadAnyway({ jobId }) {
+    const ok = await withState(s => {
+      const j = s.jobs.find(x => x.id === jobId);
+      if (!j || j.status !== 'duplicate' || !canRedownload(j)) return false;
+      j.status = 'queued'; j.force = true; j.attempts = 0; j.notBefore = 0; j.error = ''; j.downloadId = null;
+      return true;
+    });
+    pump();
+    return ok;
   },
 
   async retryFailed({ folder }) {

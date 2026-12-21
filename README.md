@@ -10,6 +10,7 @@ A browser extension that downloads every file from a police records portal into 
 - **Automatic retries:** if a file fails or your internet drops, it resumes or retries (5 times by default, waiting longer each time).
 - **No duplicates:** scanning the same page twice, or page 2 of a portal, only adds new files.
 - **Click all "Download" buttons:** for portals that hide files behind buttons (Axon, Genetec, Veritone and others), it clicks each button for you.
+- **"Already downloaded" protection:** a file you already have is never downloaded twice. Scans tag it "Already downloaded", downloading it again is rejected with the reason (where it is saved and when), and clicking it again on the portal cancels the download with a notification. If you really need it again (for example you deleted it), use "Download anyway" in the dashboard.
 - **Capture mode:** while it's on, *anything* you download from any site goes into the case folder. Use it with a portal's own "Download all" button.
 - **Dashboard:** live progress, speed, failures, "Retry failed", and a CSV report of every file.
 
@@ -127,6 +128,7 @@ cd tests && python3 fake_portal_server.py &
 node tests/e2e.js           # scan, parallel download, retries, case folder, click-all
 node tests/reliability.js   # scroll-loaded lists, expired links, stuck downloads, duplicates, long names
 node tests/paste.js         # links pasted from an email, browser-page errors
+node tests/duplicates.js    # "Already downloaded" rejection, same name different size, Download anyway
 ```
 
 ## Roadmap
