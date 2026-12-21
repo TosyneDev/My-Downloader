@@ -219,6 +219,10 @@ function failOrRetry(j, s, code) {
   j.attempts = (j.attempts || 0) + 1;
   j.errorCode = code;
   j.error = describe(code);
+  if (j.source === 'paste' && code === 'HTML_INSTEAD_OF_FILE') {
+    j.error = 'This link opens a web page, not a file. Open the link in Chrome, sign in if asked, ' +
+      'then click Case Downloader and press "Scan this page" (or turn on Capture mode and use the page\'s Download button).';
+  }
   j.downloadId = null;
   if (code === 'FILE_NO_SPACE') {
     // Every other file would fail too: stop and tell the user.
@@ -450,7 +454,7 @@ const handlers = {
         if (key) knownNames.add(key);
         s.jobs.push({
           id: crypto.randomUUID(), folder, url, name: it.name || '', type: it.type || '',
-          status: 'queued', attempts: 0, source: 'scan', addedAt: Date.now()
+          status: 'queued', attempts: 0, source: it.source === 'paste' ? 'paste' : 'scan', addedAt: Date.now()
         });
         added++;
       }

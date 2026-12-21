@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Case Downloader",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Download every file from a police records portal into one case folder, in parallel, with automatic retries.",
   "minimum_chrome_version": "116",
   "permissions": [

@@ -70,6 +70,15 @@ This is the same on Mac and Windows.
 5. Press **Open dashboard** to watch progress. You can close the popup and keep browsing. Downloads keep going as long as the browser is open.
 6. When it says **ALL FILES COMPLETE**, press **Open folder**.
 
+### Got a link in an email?
+
+1. Click the Case Downloader icon and type a short **case name** (not the link).
+2. Open **"Got links in an email?"** and paste the link. You can paste several links, or even the whole email.
+3. Press **Download these links**. Direct download links (like Axon "download" links) go straight into the case folder.
+4. Links that open a portal page instead (a Google Drive folder, NextRequest, Box and so on) are flagged. Press **Open them in tabs**, then scan each page.
+
+If you paste a link into the case name box by mistake, the extension moves it to the links box for you.
+
 If the scan finds nothing:
 
 - Press **Click all "Download" buttons**, or
@@ -117,6 +126,7 @@ Run the tests (needs Node.js and Playwright):
 cd tests && python3 fake_portal_server.py &
 node tests/e2e.js           # scan, parallel download, retries, case folder, click-all
 node tests/reliability.js   # scroll-loaded lists, expired links, stuck downloads, duplicates, long names
+node tests/paste.js         # links pasted from an email, browser-page errors
 ```
 
 ## Roadmap

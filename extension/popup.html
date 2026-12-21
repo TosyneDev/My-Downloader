@@ -22,6 +22,15 @@
     <button id="clickAll">Click all "Download" buttons</button>
   </div>
 
+  <details id="pasteBox" class="paste">
+    <summary><b>Got links in an email?</b> Paste them here</summary>
+    <textarea id="links" rows="4" placeholder="Paste one or more links, or the whole email. Every link in it is picked up."></textarea>
+    <div class="row">
+      <button id="downloadLinks" class="primary">Download these links</button>
+      <button id="openLinks">Open them in tabs</button>
+    </div>
+  </details>
+
   <label class="toggle">
     <input id="deepScan" type="checkbox" checked>
     <span><b>Scroll to load every file</b> while scanning (keep this popup open until it finishes)</span>

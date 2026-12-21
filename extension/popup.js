@@ -5,6 +5,24 @@ let found = [];
 let activeType = 'all';
 let rootFolder = 'Case Downloads';
 
+// Pages the browser does not let any extension read.
+function isBrowserPage(url) {
+  return /^(chrome|edge|brave|about|chrome-extension|devtools|view-source):/i.test(url || '') ||
+    /^https:\/\/(chrome\.google\.com\/webstore|chromewebstore\.google\.com|microsoftedge\.microsoft\.com\/addons)/i.test(url || '');
+}
+
+function friendlyPageError(e) {
+  const m = String(e && e.message || e);
+  if (/chrome:\/\/|edge:\/\/|extensions gallery|cannot be scripted|Cannot access contents of url "(about|chrome)/i.test(m)) {
+    return 'This tab is a browser page, not a website. Open the police portal page in this tab first, then click Case Downloader again. ' +
+      'If you have a link from an email, paste it in "Got links in an email?" below.';
+  }
+  if (/Cannot access contents|permission/i.test(m)) {
+    return 'The browser is not letting the extension read this page. Reload the page and try again.';
+  }
+  return m;
+}
+
 async function getTabId() {
   // ?tab=<id> lets the automated tests point the popup at a tab.
   const fromUrl = new URLSearchParams(location.search).get('tab');
@@ -38,13 +56,42 @@ function requireCase() {
 
 async function init() {
   const state = await send({ type: 'getState' });
+  try {
+    const tab = await chrome.tabs.get(await getTabId());
+    if (isBrowserPage(tab.url)) {
+      setStatus('This tab is a browser page. To scan, open the police portal page first. ' +
+        'Or paste a link from an email in "Got links in an email?" below.', true);
+    }
+  } catch (e) { /* ignore */ }
   rootFolder = state.settings.rootFolder;
   $('caseName').value = state.capture.active ? state.capture.caseName : (state.lastCase || '');
   $('capture').checked = state.capture.active;
   updateFolderHint();
 }
 
+function extractUrls(text) {
+  const out = [];
+  for (let u of String(text || '').match(/https?:\/\/[^\s<>"'\]\[]+/gi) || []) {
+    u = u.replace(/[).,;:!?]+$/, '');
+    try { u = new URL(u).href; } catch (e) { continue; }
+    if (!out.includes(u)) out.push(u);
+  }
+  return out;
+}
+
 $('caseName').addEventListener('input', () => {
+  if (/https?:\/\//i.test(caseName())) {
+    // A link was pasted where the case name goes: move it to the links box.
+    const urls = extractUrls(caseName());
+    $('links').value = ($('links').value ? $('links').value + '\n' : '') + urls.join('\n');
+    $('pasteBox').open = true;
+    $('caseName').value = '';
+    updateFolderHint();
+    setStatus('That was a link, not a case name, so I moved it to the links box. Type a short case name ' +
+      '(for example "Kenosha County 2026-12"), then press "Download these links".', true);
+    $('caseName').focus();
+    return;
+  }
   updateFolderHint();
   send({ type: 'setLastCase', caseName: caseName() });
   if ($('capture').checked && caseName()) send({ type: 'setCapture', active: true, caseName: caseName() });
@@ -101,7 +148,7 @@ $('scan').addEventListener('click', async () => {
       await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: scrollStep, args: [true] });
     }
   } catch (e) {
-    setStatus('Cannot scan this page: ' + e.message, true);
+    setStatus(friendlyPageError(e), true);
     $('scan').disabled = false;
     return;
   }
@@ -191,7 +238,7 @@ $('clickAll').addEventListener('click', async () => {
   try {
     results = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: clickDownloadButtons, args: ['count', 0] });
   } catch (e) {
-    setStatus('Cannot use this page: ' + e.message, true);
+    setStatus(friendlyPageError(e), true);
     return;
   }
   const perFile = results.reduce((n, r) => n + ((r.result && r.result.perFile) || 0), 0);
@@ -212,6 +259,64 @@ $('clickAll').addEventListener('click', async () => {
   $('capture').checked = true;
   setStatus('Clicking ' + perFile + ' buttons. Keep the portal tab open. Watch progress in the dashboard.');
   chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: clickDownloadButtons, args: ['click', 1500] });
+});
+
+// Turns a pasted link into the address that downloads the file, where possible.
+function linkToItem(url) {
+  let u;
+  try { u = new URL(url); } catch (e) { return null; }
+  const host = u.hostname.toLowerCase();
+  const seg = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || '');
+  if (host.endsWith('dropbox.com')) {
+    u.searchParams.set('dl', '1');
+    return { url: u.href, name: /^(scl|fo|fi|sh|s)$/.test(seg) ? '' : seg, kind: 'file' };
+  }
+  if (host === 'drive.google.com') {
+    const m = u.pathname.match(/\/file\/d\/([\w-]{20,})/) || [null, u.searchParams.get('id')];
+    if (m[1] && !/\/folders\//.test(u.pathname)) {
+      return { url: 'https://drive.usercontent.google.com/download?id=' + m[1] + '&export=download&confirm=t', name: '', kind: 'file' };
+    }
+    return { url: u.href, kind: 'page' }; // a folder: needs to be opened and scanned
+  }
+  if (host.endsWith('box.com') || host.endsWith('sharepoint.com') || host.includes('onedrive') || host === '1drv.ms' ||
+      host.includes('nextrequest') || host.includes('govqa') || host.includes('mycusthelp') || host.includes('justfoia') ||
+      host.includes('wetransfer') || host === 'we.tl') {
+    return { url: u.href, kind: 'page' };
+  }
+  if (host.endsWith('evidence.com') && !/download/i.test(u.pathname)) {
+    return { url: u.href, kind: 'page' }; // an Axon share page, not a direct download
+  }
+  return { url: u.href, name: /\.[a-z0-9]{2,5}$/i.test(seg) ? seg : '', kind: 'file' };
+}
+
+$('downloadLinks').addEventListener('click', async () => {
+  const urls = extractUrls($('links').value);
+  if (!urls.length) { setStatus('No links found. Paste the link (starting with https://) into the box.', true); return; }
+  if (!requireCase()) return;
+  const parsed = urls.map(linkToItem).filter(Boolean);
+  const files = parsed.filter(p => p.kind === 'file');
+  const pages = parsed.filter(p => p.kind === 'page');
+  let msg = '';
+  if (files.length) {
+    const r = await send({ type: 'addJobs', caseName: caseName(),
+      items: files.map(f => ({ url: f.url, name: f.name, type: 'other', source: 'paste' })) });
+    if (r.error) { setStatus(r.error, true); return; }
+    msg += 'Downloading ' + r.added + ' link(s) into Downloads/' + r.folder + '.';
+    if (r.skipped) msg += ' Skipped ' + r.skipped + ' already downloaded.';
+    msg += ' Open the dashboard to watch progress.';
+  }
+  if (pages.length) {
+    msg += (msg ? ' ' : '') + pages.length + ' link(s) open a portal page (not a file): press "Open them in tabs", then on each page click Case Downloader and "Scan this page".';
+  }
+  setStatus(msg, !files.length);
+});
+
+$('openLinks').addEventListener('click', async () => {
+  const urls = extractUrls($('links').value);
+  if (!urls.length) { setStatus('No links found. Paste the link (starting with https://) into the box.', true); return; }
+  if (caseName()) await send({ type: 'setLastCase', caseName: caseName() });
+  for (const u of urls) await chrome.tabs.create({ url: u, active: false });
+  setStatus('Opened ' + urls.length + ' tab(s). Go to each one, sign in if asked, then click Case Downloader and press "Scan this page".');
 });
 
 init();
