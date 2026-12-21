@@ -6,7 +6,7 @@ importScripts('shared.js');
 
 const DEFAULTS = {
   settings: {
-    concurrency: 6, retries: 5, rootFolder: 'Case Downloads', paused: false, pauseReason: '',
+    enabled: true, concurrency: 6, retries: 5, rootFolder: 'Case Downloads', paused: false, pauseReason: '',
     keepAwake: true, hideBubble: true
   },
   jobs: [],
@@ -82,7 +82,7 @@ async function load() {
 }
 
 async function save(s) {
-  captureCache = { active: s.capture.active, folder: s.capture.folder };
+  captureCache = { active: s.capture.active && s.settings.enabled, folder: s.capture.folder };
   await chrome.storage.local.set(s);
   updateBusy(s);
 }
@@ -99,14 +99,19 @@ function withState(fn) {
   return p;
 }
 
-load().then(s => { captureCache = { active: s.capture.active, folder: s.capture.folder }; });
+load().then(s => {
+  captureCache = { active: s.capture.active && s.settings.enabled, folder: s.capture.folder };
+  updateBusy(s);
+});
 
 // ---------- while downloading: keep the computer awake and hide Chrome's download pop-up ----------
 
 let busyState = null;
 function updateBusy(s) {
-  const busy = !s.settings.paused && s.jobs.some(j => ['queued', 'starting', 'active'].includes(j.status));
-  const key = busy + '|' + s.settings.keepAwake + '|' + s.settings.hideBubble;
+  const remaining = s.jobs.filter(j => ['queued', 'starting', 'active'].includes(j.status)).length;
+  const on = s.settings.enabled;
+  const busy = on && !s.settings.paused && remaining > 0;
+  const key = [busy, on, remaining, s.settings.paused, s.settings.keepAwake, s.settings.hideBubble].join('|');
   if (key === busyState) return;
   busyState = key;
   try {
@@ -117,6 +122,13 @@ function updateBusy(s) {
     if (chrome.downloads.setUiOptions) {
       chrome.downloads.setUiOptions({ enabled: !(busy && s.settings.hideBubble) }).catch(() => {});
     }
+  } catch (e) { /* not supported */ }
+  // Toolbar badge: OFF when switched off, otherwise files still to download.
+  try {
+    const text = !on ? 'OFF' : (remaining ? String(remaining > 999 ? '999+' : remaining) : '');
+    chrome.action.setBadgeText({ text });
+    chrome.action.setBadgeBackgroundColor({ color: !on ? '#6b7280' : (s.settings.paused ? '#ffb400' : '#0a5cff') });
+    chrome.action.setTitle({ title: on ? 'Case Downloader' : 'Case Downloader (switched off)' });
   } catch (e) { /* not supported */ }
 }
 
@@ -252,6 +264,7 @@ async function decideFilename(item, suggest) {
     const name = safeName(baseName(item.filename), 'file', MAX_FILE);
     const s = await load();
     const size = item.totalBytes > 0 ? item.totalBytes : (item.fileSize > 0 ? item.fileSize : 0);
+    if (!s.settings.enabled && !route) { answer(); return; } // switched off: leave normal downloads alone
     const capture = !route && captureCache.active && captureCache.folder && item.byExtensionId !== chrome.runtime.id;
     const folder = route ? route.folder : (capture ? captureCache.folder : null);
 
@@ -301,7 +314,7 @@ function canRedownload(j) {
 
 async function pump() {
   const picks = await withState(s => {
-    if (s.settings.paused) return [];
+    if (s.settings.paused || !s.settings.enabled) return [];
     const now = Date.now();
     const running = s.jobs.filter(j => j.status === 'active' || j.status === 'starting').length;
     let slots = Math.max(0, s.settings.concurrency - running);
@@ -389,7 +402,7 @@ async function scheduleNextPump() {
   const waiting = s.jobs.filter(j => j.status === 'queued' && j.notBefore && j.notBefore > Date.now());
   if (pumpTimer) clearTimeout(pumpTimer);
   pumpTimer = null;
-  if (waiting.length && !s.settings.paused) {
+  if (waiting.length && !s.settings.paused && s.settings.enabled) {
     const next = Math.min(...waiting.map(j => j.notBefore));
     pumpTimer = setTimeout(pump, Math.max(500, next - Date.now() + 50));
   }
@@ -516,7 +529,7 @@ async function reconcile() {
           failOrRetry(j, st, j.stallRestart ? 'STALLED' : (item.error || 'NETWORK_FAILED'));
           j.stallRestart = false;
         }
-      } else if (item.state === 'in_progress' && !item.paused && !st.settings.paused) {
+      } else if (item.state === 'in_progress' && !item.paused && !st.settings.paused && st.settings.enabled) {
         // Stuck download check.
         if (item.bytesReceived !== j.lastBytes) {
           j.lastBytes = item.bytesReceived;
@@ -652,6 +665,25 @@ const handlers = {
     return true;
   },
 
+  // The main on/off switch. Off: nothing downloads, Capture mode and duplicate checks stop,
+  // and downloads in progress are paused. On: everything carries on where it was.
+  async setEnabled({ enabled }) {
+    const ids = await withState(s => {
+      s.settings.enabled = !!enabled;
+      return s.jobs.filter(j => j.status === 'active' && j.downloadId != null).map(j => ({ id: j.downloadId }));
+    });
+    const st = await load();
+    for (const { id } of ids) {
+      if (!enabled) await chrome.downloads.pause(id).catch(() => {});
+      else if (!st.settings.paused) await chrome.downloads.resume(id).catch(() => {});
+    }
+    if (enabled) {
+      await withState(s => { for (const j of s.jobs) if (j.status === 'active') j.lastProgressAt = Date.now(); });
+      pump();
+    }
+    return load();
+  },
+
   async pause() {
     const ids = await withState(s => {
       s.settings.paused = true;
@@ -667,6 +699,7 @@ const handlers = {
       s.settings.paused = false;
       s.settings.pauseReason = '';
       for (const j of s.jobs) if (j.status === 'active') j.lastProgressAt = Date.now();
+      if (!s.settings.enabled) return []; // stays asleep until switched back on
       return s.jobs.filter(j => j.status === 'active' && j.downloadId != null).map(j => j.downloadId);
     });
     for (const id of ids) await chrome.downloads.resume(id).catch(() => {});

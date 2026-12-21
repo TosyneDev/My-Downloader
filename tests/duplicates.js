@@ -94,17 +94,17 @@ const files = () => fs.existsSync(CASE_DIR) ? fs.readdirSync(CASE_DIR).filter(f 
     const dash = await ctx.newPage();
     await dash.goto(`chrome-extension://${extId}/dashboard.html`);
     await sleep(1500);
-    await dash.click('.case summary').catch(() => {});
+    await dash.click('[data-station="duplicate"]');
     await sleep(1200);
     const rows = await dash.$$eval('tr', t => t.map(r => r.innerText.replace(/\s+/g, ' ')).filter(x => /Already downloaded/.test(x)));
     console.log('  dashboard rows:\n   ' + rows.join('\n   '));
-    const stats = await dash.$eval('.case', e => e.querySelectorAll('.stats')[1].textContent);
+    const stats = await dash.$eval('#stations', e => e.innerText.replace(/\s+/g, ' ')) + ' | ' + await dash.textContent('#doneMsg');
     console.log('  stats:', stats);
     const done = (await jobs()).filter(j => j.status === 'done').map(j => j.name);
     check(three.every(t => done.includes(t.name)), 'the original downloads stay marked "Done"');
     const names = rows.map(r => r.split(' ')[0]);
     check(new Set(names).size === names.length, 'each rejected file appears once, with a count');
-    check(rows.length >= 4 && /rejected \(already downloaded\)/.test(stats) && /ALL FILES COMPLETE/.test(stats), 'dashboard lists rejected files with "Already downloaded" and the case still shows complete');
+    check(rows.length >= 4 && /4 Already downloaded/.test(stats) && /All files complete/.test(stats), 'dashboard lists rejected files with "Already downloaded" and the case still shows complete');
     await dash.screenshot({ path: path.join(__dirname, 'out/dup-dash.png'), fullPage: true });
 
     // 8. "Download anyway" on a rejected row downloads it again (e.g. the file was deleted).

@@ -2,33 +2,65 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Case Downloader: Dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Case Downloader dashboard</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body class="dash">
-  <header>
-    <h1>Case Downloader</h1>
-    <span id="totals" class="muted"></span>
+  <header class="bar-top">
+    <div class="brand">
+      <img src="icons/icon48.png" alt="">
+      <h1>Case Downloader</h1>
+    </div>
+    <div class="live" id="live"></div>
+    <button id="pauseResume"></button>
+    <button id="settingsBtn" aria-expanded="false" aria-controls="settings">Settings</button>
+    <label class="power" title="Switch the whole extension on or off">
+      <input id="power" type="checkbox" role="switch">
+      <span class="switch"><span class="knob"></span></span>
+      <span id="powerText">On</span>
+    </label>
   </header>
 
-  <div class="toolbar">
+  <section id="settings" class="drawer" hidden>
     <label>Files at the same time
       <input id="concurrency" type="number" min="1" max="16">
+      <small>6 is a safe default. Above 6 gives little extra speed on one site.</small>
     </label>
     <label>Retries per file
       <input id="retries" type="number" min="0" max="20">
+      <small>Before a file is marked failed.</small>
     </label>
     <label>Main folder (inside Downloads)
       <input id="rootFolder" type="text">
+      <small>Each case gets its own folder in here.</small>
     </label>
     <label class="check"><input id="keepAwake" type="checkbox"> Keep computer awake while downloading</label>
-    <label class="check"><input id="hideBubble" type="checkbox"> Hide Chrome's download pop-up while downloading</label>
-    <button id="saveSettings">Save settings</button>
-    <button id="pauseResume"></button>
-  </div>
+    <label class="check"><input id="hideBubble" type="checkbox"> Hide Chrome's download pop-up during a batch</label>
+    <button id="saveSettings" class="primary">Save settings</button>
+  </section>
 
   <div id="banners"></div>
-  <div id="cases"></div>
+
+  <main class="layout" id="layout">
+    <nav class="rail" aria-label="Cases">
+      <h3 id="caseCount">Cases</h3>
+      <input id="caseSearch" type="search" placeholder="Find a case">
+      <ul id="caseList"></ul>
+    </nav>
+    <section class="detail" id="detail"></section>
+  </main>
+
+  <section class="empty" id="empty" hidden>
+    <h2>No cases yet</h2>
+    <p>Your downloads show up here, one line per case, as soon as you start one.</p>
+    <ol class="route">
+      <li><b>Open the police portal page</b><span>Sign in as usual, or keep the email with the link handy.</span></li>
+      <li><b>Click the Case Downloader icon</b><span>Type a short case name. That becomes the folder name.</span></li>
+      <li><b>Scan the page, or paste the link</b><span>Tick the files you want and press Download.</span></li>
+      <li><b>Watch it here</b><span>Every file lands in Downloads/Case Downloads/your case name.</span></li>
+    </ol>
+  </section>
 
   <script src="shared.js"></script>
   <script src="dashboard.js"></script>

@@ -68,8 +68,29 @@ function requireCase() {
   return false;
 }
 
+function showPower(on) {
+  $('power').checked = on;
+  $('powerText').textContent = on ? 'On' : 'Off';
+  $('offCard').hidden = on;
+  $('mainUi').hidden = !on;
+  if (!on) setStatus('');
+}
+
+$('power').addEventListener('change', async () => {
+  const st = await send({ type: 'setEnabled', enabled: $('power').checked });
+  showPower(st.settings.enabled);
+  if (st.settings.enabled) setStatus('Switched on.');
+});
+$('switchOn').addEventListener('click', async () => {
+  const st = await send({ type: 'setEnabled', enabled: true });
+  showPower(st.settings.enabled);
+  setStatus('Switched on.');
+});
+
 async function init() {
   const state = await send({ type: 'getState' });
+  showPower(state.settings.enabled);
+  if (!state.settings.enabled) return;
   try {
     const tab = await chrome.tabs.get(await getTabId());
     if (isBrowserPage(tab.url)) {

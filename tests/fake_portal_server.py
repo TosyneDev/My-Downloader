@@ -37,6 +37,16 @@ class H(http.server.BaseHTTPRequestHandler):
             _, _, n, name = p.split('/', 3)
             data = os.urandom(int(n))
             self.send_response(200); self.send_header('Content-Type','video/mp4'); self.send_header('Content-Disposition','attachment; filename="'+name+'"'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data); return
+        if p.startswith('/slow/'):
+            # A slow, large file, to see downloads in progress.
+            total = 40_000_000
+            self.send_response(200); self.send_header('Content-Type','video/mp4'); self.send_header('Content-Disposition','attachment'); self.send_header('Content-Length',str(total)); self.end_headers()
+            try:
+                for _ in range(total // 100_000):
+                    self.wfile.write(os.urandom(100_000)); time.sleep(0.05)
+            except Exception:
+                pass
+            return
         if p.startswith('/expired/'):
             # Session ended: the server answers with a login page instead of the file.
             body = b'<html><body>Your session has expired. Please sign in.</body></html>'

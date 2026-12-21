@@ -6,11 +6,26 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body class="popup">
-  <header>
-    <h1>Case Downloader</h1>
-    <button id="openDashboard" class="link">Open dashboard</button>
+  <header class="top">
+    <div class="brand">
+      <img src="icons/icon48.png" alt="">
+      <h1>Case Downloader</h1>
+    </div>
+    <button id="openDashboard" class="link dash-link">Dashboard</button>
+    <label class="power" title="Switch the whole extension on or off">
+      <input id="power" type="checkbox" role="switch" checked>
+      <span class="switch"><span class="knob"></span></span>
+      <span id="powerText">On</span>
+    </label>
   </header>
 
+  <div class="off-card" id="offCard" hidden>
+    <h2>Switched off</h2>
+    <p>Nothing downloads, Capture mode is off, and your normal downloads are left alone. Your cases are kept.</p>
+    <button id="switchOn" class="go">Switch on</button>
+  </div>
+
+  <div class="body" id="mainUi">
   <label class="field">
     <span>Case name (folder)</span>
     <input id="caseName" type="text" placeholder="e.g. 2026-12 Springfield traffic stop">
@@ -18,7 +33,7 @@
   <p id="folderHint" class="hint"></p>
 
   <div class="row">
-    <button id="scan" class="primary">Scan this page</button>
+    <button id="scan" class="go">Scan this page</button>
     <button id="clickAll">Click all "Download" buttons</button>
   </div>
 
@@ -50,8 +65,9 @@
       <button id="selectNone" class="link">Select none</button>
     </div>
     <ul id="list"></ul>
-    <button id="download" class="primary wide">Download</button>
+    <button id="download" class="go wide">Download</button>
   </section>
+  </div>
 
   <p id="status" class="status"></p>
 

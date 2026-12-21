@@ -12,7 +12,8 @@ A browser extension that downloads every file from a police records portal into 
 - **Click all "Download" buttons:** for portals that hide files behind buttons (Axon, Genetec, Veritone and others), it clicks each button for you.
 - **"Already downloaded" protection:** a file you already have is never downloaded twice. Scans tag it "Already downloaded", downloading it again is rejected with the reason (where it is saved and when), and clicking it again on the portal cancels the download with a notification. If you really need it again (for example you deleted it), use "Download anyway" in the dashboard.
 - **Capture mode:** while it's on, *anything* you download from any site goes into the case folder. Use it with a portal's own "Download all" button.
-- **Dashboard:** live progress, speed, failures, "Retry failed", and a CSV report of every file.
+- **Dashboard:** every case as its own coloured line in the left column. The selected case shows a big percentage, files done, GB saved, speed and time left, and a progress track with clickable "stations" (Done, Downloading, Waiting, Failed, Already downloaded) that filter the file list. Search file names, filter by type (video, audio, documents...), "Retry failed", "Open folder" and a CSV report. Light and dark mode follow your computer.
+- **On/off switch:** in the popup and the dashboard. Off means the extension sleeps: nothing downloads, Capture mode stops and your normal downloads are left alone. Your cases are kept, and switching back on carries on where it stopped. The toolbar icon shows "OFF", or the number of files still to download.
 
 ## Built-in protections
 
@@ -129,6 +130,7 @@ node tests/e2e.js           # scan, parallel download, retries, case folder, cli
 node tests/reliability.js   # scroll-loaded lists, expired links, stuck downloads, duplicates, long names
 node tests/paste.js         # links pasted from an email, browser-page errors
 node tests/duplicates.js    # "Already downloaded" rejection, same name different size, Download anyway
+node tests/power.js         # on/off switch
 ```
 
 ## Roadmap

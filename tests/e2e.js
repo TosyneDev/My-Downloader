@@ -33,7 +33,7 @@ const sleep = ms => new Promise(r=>setTimeout(r,ms));
   console.log('tagged after queueing:', tags.length, tags[0], '| download button:', await pop.textContent('#download'));
   const dash = await ctx.newPage(); dash.on('pageerror', e=>console.log('dash error', e.message));
   await dash.goto(`chrome-extension://${extId}/dashboard.html`);
-  for (let i=0;i<40;i++){ await sleep(1000); const t = await dash.textContent('#cases .stats:nth-of-type(2), .case .stats + .bar + .stats').catch(()=> ''); const s = await dash.$eval('.case', e=>e.querySelectorAll('.stats')[1].textContent).catch(()=> ''); if(i%3==0) console.log(s); if (s.includes('ALL FILES COMPLETE')) break; }
+  for (let i=0;i<40;i++){ await sleep(1000); const s = await dash.$eval('#facts', e=>e.textContent + ' ' + document.getElementById('doneMsg').textContent).catch(()=> ''); if(i%3==0) console.log(s); if (s.includes('All files complete')) { console.log(s); break; } }
   // click-all test with capture
   await pop.fill('#caseName','Button Case');
   await pop.dispatchEvent('#caseName','input');
